@@ -1,0 +1,499 @@
+import { ON, OFF, UNKNOWN, makeGrid, inspectLoop, Solver } from './solver.mjs';
+import { SIZES } from './generator.mjs';
+import { setupBoard } from './board.mjs';
+import { icon } from './icons.mjs';
+import firstPuzzle from './first-puzzle.mjs';
+
+const $ = (id) => document.getElementById(id);
+const themeKey = 'simple-loop-theme', storageKey = 'simple-loop-player-v1';
+const seedPattern = /^[a-z0-9-]{1,48}$/;
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const settings = { errors: true, unvisited: false, parity: false, blocked: false, prefetch: true };
+let library = {}, lastKey, record, grid, solver, status, marks;
+let undo = [], redo = [], editBase = null, trial = null, trialHistory = null;
+let keyboardTool = ON, checked = null, hint = null, paused = false, startedAt = null;
+let job = null, ready = null, prefetchTimer = null, storageWarning = false;
+
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon);
+
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey));
+  if (saved) {
+    Object.assign(settings, saved.settings);
+    library = saved.library ?? {};
+    lastKey = saved.lastKey;
+  }
+} catch {}
+
+const board = setupBoard($('board'),
+  () => ({ grid, puzzle: record?.puzzle, marks, trial, status, settings, hint, paused, checked, keyboardTool }),
+  edit, commit, (text) => { $('cursor-info').textContent = text; });
+
+function displayTime(ms) {
+  const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
+  return [minutes, seconds % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function elapsed() {
+  return (record?.elapsed ?? 0) + (startedAt === null ? 0 : performance.now() - startedAt);
+}
+
+function tick() {
+  $('time').textContent = displayTime(elapsed());
+}
+
+function stopClock() {
+  if (startedAt === null) return;
+  record.elapsed = elapsed();
+  startedAt = null;
+}
+
+function clock() {
+  if (!record.started || status.solved || paused || document.hidden) stopClock();
+  else if (startedAt === null) startedAt = performance.now();
+  tick();
+}
+
+function save() {
+  if (!record) return;
+  record.marks = [...marks];
+  record.trial = trial;
+  const snapshot = { ...library, [lastKey]: { ...record, elapsed: elapsed() } };
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ library: snapshot, lastKey, settings }));
+  } catch {
+    if (storageWarning) return;
+    storageWarning = true;
+    feedback('Progress could not be saved in this browser.', 'error');
+  }
+}
+
+function feedback(message, tone = '') {
+  const el = $('feedback');
+  el.textContent = message;
+  el.dataset.tone = tone;
+  el.hidden = !message;
+}
+
+function syncControls() {
+  $('undo').disabled = paused || !undo.length;
+  $('redo').disabled = paused || !redo.length;
+  $('restart').disabled = paused || marks.every((mark) => mark === UNKNOWN);
+  $('hint').disabled = paused || status.solved;
+  $('hint').lastElementChild.textContent = hint ? 'Apply Hint' : 'Hint';
+  $('check').disabled = paused;
+  $('trial').hidden = !!trial;
+  $('trial').disabled = paused || status.solved;
+  $('trial-actions').hidden = !trial;
+  $('trial-apply').disabled = $('trial-discard').disabled = paused;
+  $('paused').hidden = !paused;
+  $('board').tabIndex = paused ? -1 : 0;
+  $('pause').firstElementChild.innerHTML = icon(paused ? 'play' : 'pause');
+  $('pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+  $('pause').title = paused ? 'Resume' : 'Pause';
+  $('favorite').setAttribute('aria-pressed', record.favorite);
+  $('favorite').lastElementChild.textContent = record.favorite ? 'Favorited' : 'Favorite';
+}
+
+function render() {
+  status = inspectLoop(grid, record.puzzle.black, marks);
+  clock();
+  syncControls();
+  board.paint();
+}
+
+function openPuzzle(puzzle, reflect = true) {
+  stopClock();
+  if (record) save();
+  lastKey = `${puzzle.size}/${puzzle.seed}`;
+  if (!Object.hasOwn(library, lastKey)) {
+    library[lastKey] = { puzzle, marks: [], elapsed: 0, started: false, favorite: false };
+  }
+  record = library[lastKey];
+  record.updated = Date.now();
+  grid = makeGrid(puzzle.size);
+  solver = new Solver(grid);
+  marks = record.marks.length === grid.edgeCount ? [...record.marks] : Array(grid.edgeCount).fill(UNKNOWN);
+  trial = record.trial ?? null;
+  paused = false;
+  undo = [];
+  redo = [];
+  editBase = checked = hint = trialHistory = null;
+  board.reset();
+  if (reflect) {
+    const url = new URL(location.href);
+    if (url.searchParams.has('seed')) {
+      url.searchParams.set('size', puzzle.size);
+      url.searchParams.set('seed', puzzle.seed);
+      history.replaceState(null, '', url);
+    }
+  }
+  document.querySelector(`input[name=size][value="${puzzle.size}"]`).checked = true;
+  $('board-size').textContent = `${puzzle.size} × ${puzzle.size}`;
+  $('seed').textContent = `Puzzle ${puzzle.size}/${puzzle.seed}`;
+  feedback('');
+  render();
+  if (status.solved && !trial) feedback(`Solved in ${displayTime(elapsed())}`, 'success');
+  save();
+  schedulePrefetch();
+}
+
+function clearFeedback() {
+  checked = hint = null;
+  feedback('');
+}
+
+function edit(edge, value) {
+  if (paused) return;
+  editBase ??= marks.slice();
+  clearFeedback();
+  marks[edge] = value;
+  record.started = true;
+  render();
+}
+
+function finishMove() {
+  render();
+  if (status.solved && trial) {
+    feedback('The trial completes the loop. Keep it to finish the puzzle.', 'success');
+  } else if (status.solved) {
+    const time = elapsed();
+    record.complete = true;
+    if (!record.assisted && (record.best === undefined || time < record.best)) record.best = time;
+    feedback(`Solved in ${displayTime(time)}`, 'success');
+  }
+  save();
+}
+
+function commit() {
+  if (!editBase) return;
+  undo.push(editBase);
+  if (undo.length > 150) undo.shift();
+  redo = [];
+  editBase = null;
+  finishMove();
+}
+
+function restore(from, to) {
+  if (paused || board.busy() || !from.length) return;
+  to.push(marks);
+  marks = from.pop();
+  clearFeedback();
+  finishMove();
+}
+
+function setPaused(value) {
+  if (board.busy()) return;
+  paused = value;
+  clock();
+  syncControls();
+  $(paused ? 'resume' : 'pause').focus();
+  save();
+  board.paint();
+}
+
+function showHint() {
+  if (paused || status.solved || board.busy()) return;
+  if (hint) {
+    const { edge, value } = hint;
+    if (value !== UNKNOWN) record.assisted = true;
+    edit(edge, value);
+    commit();
+    return;
+  }
+  hint = solver.hint(record.puzzle.black, marks, record.puzzle.solution);
+  if (!hint) return;
+  const loc = (cell) => `Row ${Math.floor(cell / grid.size) + 1}, column ${cell % grid.size + 1}`;
+  const action = hint.value === ON ? 'draw a line on' : 'put an X on';
+  const reasons = {
+    conflict: 'Erase the highlighted mark. It conflicts with the solution.',
+    degree: hint.value === ON ? `${loc(hint.cell)} needs two lines and has only two available edges.` :
+      `${loc(hint.cell)} already has two lines. Cross out its remaining edges.`,
+    subloop: 'A line here would close the loop before it visits every white cell.',
+    parity: `The checkerboard balance forces this move. You must ${action} the highlighted edge.`,
+    solution: `To match the solution, ${action} the highlighted edge.`,
+  };
+  feedback(reasons[hint.kind]);
+  syncControls();
+  board.paint();
+}
+
+function check() {
+  if (paused || board.busy()) return;
+  hint = null;
+  checked = new Set();
+  for (let e = 0; e < marks.length; e++) {
+    if (marks[e] !== UNKNOWN && marks[e] !== record.puzzle.solution[e]) checked.add(e);
+  }
+  if (status.invalid.size) feedback('A white cell has more than two lines.', 'error');
+  else if (status.closed.size) feedback('A loop closes before visiting every white cell.', 'error');
+  else if (checked.size) feedback(`Incorrect ${checked.size === 1 ? 'mark' : 'marks'} highlighted: ${checked.size}.`, 'error');
+  else if (status.solved) feedback('The loop visits every white cell.', 'success');
+  else if (marks.every((value) => value === UNKNOWN)) feedback('Start with a white cell that has only two available edges.');
+  else feedback('All marks are correct so far.', 'success');
+  syncControls();
+  board.paint();
+}
+
+$('trial').onclick = () => {
+  if (board.busy()) return;
+  trial = marks.slice();
+  trialHistory = { undo, redo };
+  undo = [];
+  redo = [];
+  feedback('Trial lines are dashed.');
+  render();
+  save();
+};
+
+function endTrial(keep) {
+  if (!trial || board.busy()) return;
+  const branch = trial;
+  trial = null;
+  if (!keep) marks = branch;
+  undo = trialHistory?.undo ?? [];
+  redo = trialHistory?.redo ?? [];
+  trialHistory = null;
+  if (keep && marks.some((value, e) => value !== branch[e])) {
+    undo.push(branch);
+    redo = [];
+  }
+  clearFeedback();
+  finishMove();
+}
+
+function randomSeed() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(2)), (value) => value.toString(36)).join('-');
+}
+
+function generationState(message, working) {
+  $('generation').hidden = !message;
+  const statusText = $('generation-status');
+  if (statusText.textContent !== message) statusText.textContent = message;
+  $('cancel').hidden = !working;
+  $('generate').disabled = working;
+  $('sizes').disabled = working;
+}
+
+function endJob() {
+  if (!job) return;
+  job.worker.terminate();
+  job = null;
+}
+
+function schedulePrefetch() {
+  clearTimeout(prefetchTimer);
+  if (!settings.prefetch || document.hidden || !record || job || ready?.size === record.puzzle.size) return;
+  prefetchTimer = setTimeout(() => {
+    if (!job && settings.prefetch && !document.hidden) startJob(record.puzzle.size, null, false);
+  }, 4000);
+}
+
+function startJob(size, seed, foreground) {
+  clearTimeout(prefetchTimer);
+  if (foreground && job?.size === size && !seed) {
+    job.foreground = true;
+    generationState(`Generating ${size} × ${size}…`, true);
+    return;
+  }
+  endJob();
+  if (foreground && !seed && ready?.size === size) {
+    const puzzle = ready;
+    ready = null;
+    generationState('', false);
+    openPuzzle(puzzle);
+    return;
+  }
+  let worker;
+  try {
+    worker = new Worker(new URL('./generator-worker.mjs', import.meta.url), { type: 'module' });
+  } catch {
+    if (foreground) generationState('Could not start the puzzle generator.', false);
+    return;
+  }
+  const task = { worker, size, foreground };
+  job = task;
+  if (foreground) generationState(`Generating ${size} × ${size}…`, true);
+  worker.onmessage = ({ data }) => {
+    if (job !== task) return;
+    if (data.type === 'progress') {
+      if (task.foreground) {
+        const stage = data.stage === 'starter' ? 'Preparing' : 'Generating';
+        generationState(`${stage} ${size} × ${size}…`, true);
+      }
+      return;
+    }
+    if (data.type === 'puzzle' && task.foreground) {
+      const switchPuzzle = () => {
+        if (job !== task) return;
+        if (board.busy()) {
+          generationState('New puzzle ready.', true);
+          setTimeout(switchPuzzle, 100);
+          return;
+        }
+        endJob();
+        generationState('', false);
+        openPuzzle(data.puzzle);
+      };
+      switchPuzzle();
+      return;
+    }
+    endJob();
+    if (data.type === 'puzzle') ready = data.puzzle;
+    else if (task.foreground) {
+      generationState(data.type === 'exhausted' ? 'Could not find a puzzle this time. Try again.' : 'Could not generate a puzzle. Try again.', false);
+    }
+  };
+  worker.onerror = () => {
+    if (job !== task) return;
+    endJob();
+    if (task.foreground) generationState('Could not start the puzzle generator.', false);
+  };
+  worker.postMessage({ size, seeds: seed ? [seed] : [randomSeed(), randomSeed(), randomSeed()] });
+}
+
+$('generate').onclick = () => startJob(Number(document.querySelector('input[name=size]:checked').value), null, true);
+$('cancel').onclick = () => { endJob(); generationState('Canceled.', false); };
+$('undo').onclick = () => restore(undo, redo);
+$('redo').onclick = () => restore(redo, undo);
+$('restart').onclick = () => {
+  if (board.busy()) return;
+  editBase = marks.slice();
+  marks.fill(UNKNOWN);
+  clearFeedback();
+  commit();
+};
+$('hint').onclick = showHint;
+$('check').onclick = check;
+$('trial-apply').onclick = () => endTrial(true);
+$('trial-discard').onclick = () => endTrial(false);
+$('pause').onclick = () => setPaused(!paused);
+$('resume').onclick = () => setPaused(false);
+$('print').onclick = () => print();
+$('favorite').onclick = () => {
+  record.favorite = !record.favorite;
+  syncControls();
+  save();
+};
+
+function renderLibrary() {
+  const list = $('library-list');
+  list.replaceChildren();
+  const records = Object.values(library).filter((entry) => !$('only-favorites').checked || entry.favorite)
+    .sort((a, b) => b.updated - a.updated);
+  for (const entry of records) {
+    const li = document.createElement('li'), button = document.createElement('button');
+    const label = document.createElement('span'), info = document.createElement('small');
+    button.type = 'button';
+    button.className = 'quiet';
+    label.textContent = `${entry.puzzle.size}×${entry.puzzle.size} · ${entry.puzzle.seed}`;
+    info.textContent = entry.best !== undefined ? `Best ${displayTime(entry.best)}` : entry.complete ? 'Solved' : 'In progress';
+    button.append(label, info);
+    button.onclick = () => {
+      endJob();
+      generationState('', false);
+      $('library').close();
+      openPuzzle(entry.puzzle);
+    };
+    li.append(button);
+    list.append(li);
+  }
+  if (!records.length) {
+    const li = document.createElement('li');
+    li.textContent = 'No favorites yet.';
+    list.append(li);
+  }
+}
+
+$('only-favorites').onchange = renderLibrary;
+for (const button of document.querySelectorAll('[data-dialog]')) {
+  button.onclick = () => {
+    if (button.dataset.dialog === 'library') renderLibrary();
+    $(button.dataset.dialog).showModal();
+  };
+}
+
+$('share').onclick = () => {
+  const url = new URL(location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('size', record.puzzle.size);
+  url.searchParams.set('seed', record.puzzle.seed);
+  $('share-url').value = url.href;
+  $('copy-status').textContent = '';
+  $('share-dialog').showModal();
+};
+
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('share-url').value);
+    $('copy-status').textContent = 'Link copied.';
+  } catch {
+    $('share-url').select();
+    $('copy-status').textContent = 'Link selected. Copy it to share.';
+  }
+};
+
+for (const checkbox of document.querySelectorAll('[data-setting]')) {
+  const key = checkbox.dataset.setting;
+  checkbox.checked = settings[key];
+  checkbox.onchange = () => {
+    settings[key] = checkbox.checked;
+    if (!settings.prefetch && job && !job.foreground) endJob();
+    if (settings.prefetch) schedulePrefetch();
+    save();
+    board.paint();
+  };
+}
+
+try { $('theme').value = localStorage.getItem(themeKey) || 'system'; } catch {}
+function setTheme() {
+  const mode = $('theme').value, root = document.documentElement;
+  const theme = mode === 'system' ? (systemTheme.matches ? 'dark' : 'light') : mode;
+  if (root.dataset.theme === theme) return;
+  root.classList.add('theme-changing');
+  root.dataset.theme = theme;
+  board.paint();
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-changing')));
+}
+$('theme').onchange = () => {
+  setTheme();
+  try { localStorage.setItem(themeKey, $('theme').value); } catch {}
+};
+systemTheme.addEventListener('change', setTheme);
+
+document.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]') || event.target.matches('input, select, textarea') || board.busy()) return;
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) $('redo').click();
+    else $('undo').click();
+  }
+  if (!event.metaKey && !event.ctrlKey && !event.altKey && event.target === $('board')) {
+    if (key !== 'l' && key !== 'x') return;
+    keyboardTool = key === 'l' ? ON : OFF;
+    $('cursor-info').textContent = key === 'l' ? 'Keyboard tool: line' : 'Keyboard tool: cross';
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  clock();
+  save();
+  if (!document.hidden) schedulePrefetch();
+});
+window.addEventListener('pagehide', () => { stopClock(); save(); });
+window.addEventListener('pageshow', clock);
+setInterval(tick, 1000);
+setInterval(() => { if (startedAt !== null) save(); }, 12000);
+
+setTheme();
+const query = new URLSearchParams(location.search);
+const requestedSize = Number(query.get('size')), requestedSeed = query.get('seed');
+const requested = SIZES.includes(requestedSize) && seedPattern.test(requestedSeed ?? '');
+const requestedKey = `${requestedSize}/${requestedSeed}`;
+openPuzzle((requested && library[requestedKey]?.puzzle) || library[lastKey]?.puzzle || firstPuzzle, false);
+if (requested && requestedKey !== lastKey) {
+  if (requestedKey === `${firstPuzzle.size}/${firstPuzzle.seed}`) openPuzzle(firstPuzzle);
+  else startJob(requestedSize, requestedSeed, true);
+}
