@@ -153,9 +153,17 @@ dialog h2 { padding-right: 35px; }
 dialog p:last-child { margin-bottom: 0; }
 .dialog-close { position: absolute; top: 13px; right: 13px; }
 .setting-row select { margin-left: auto; }
+.history-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .library-list { list-style: none; padding: 0; margin: 12px 0 0; }
 .library-list li + li { border-top: 1px solid var(--border); }
-.library-list button { width: 100%; justify-content: space-between; padding-inline: 4px; text-align: left; }
+.library-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.library-open {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
+  gap: 2px 8px; padding: 8px 4px; text-align: left;
+}
+.library-title { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.library-status { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.library-delete, #clear-history { color: var(--danger); }
 .library-list small { color: var(--muted); }
 .share-row { display: flex; gap: 8px; margin-top: 8px; }
 .share-row input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--control); border-radius: 8px; }

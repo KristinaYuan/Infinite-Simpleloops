@@ -113,7 +113,10 @@
   <dialog id="library" aria-labelledby="library-title">
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-btn" aria-label="Close"><span data-icon="x"></span></button></form>
     <h2 id="library-title">History</h2>
-    <label class="setting-row"><input type="checkbox" id="only-favorites">Favorites only</label>
+    <div class="history-controls">
+      <label class="setting-row"><input type="checkbox" id="only-favorites">Favorites only</label>
+      <button type="button" class="text-btn" id="clear-history" hidden>Clear history</button>
+    </div>
     <ul class="library-list" id="library-list"></ul>
   </dialog>
   <dialog id="share-dialog" aria-labelledby="share-title">

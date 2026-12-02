@@ -8,8 +8,9 @@ const $ = (id) => document.getElementById(id);
 const themeKey = 'simple-loop-theme', storageKey = 'simple-loop-player-v1';
 const seedPattern = /^[a-z0-9-]{1,48}$/;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const historyDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
 const settings = { errors: true, unvisited: false, parity: false, blocked: false, prefetch: true };
-let library = {}, lastKey, record, grid, solver, status, marks;
+let library = {}, lastKey, savedCurrent, record, grid, solver, status, marks;
 let undo = [], redo = [], editBase = null, trials = [], discardedStart = null;
 let keyboardTool = ON, checked = null, hint = null, paused = false, startedAt = null;
 let clockTimeout;
@@ -23,6 +24,7 @@ try {
     Object.assign(settings, saved.settings);
     library = saved.library ?? {};
     lastKey = saved.lastKey;
+    savedCurrent = saved.current;
   }
 } catch {}
 
@@ -69,9 +71,15 @@ function save() {
   record.discardedStart = discardedStart;
   delete record.trial;
   delete record.started;
-  const snapshot = { ...library, [lastKey]: { ...record, elapsed: elapsed() } };
+  const time = elapsed();
+  record.completionTime = status.solved && !trials.length ? time : null;
+  const active = { ...record, elapsed: time };
+  const inHistory = library[lastKey] === record;
+  const snapshot = inHistory ? { ...library, [lastKey]: active } : library;
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ library: snapshot, lastKey, settings }));
+    localStorage.setItem(storageKey, JSON.stringify({
+      library: snapshot, lastKey, settings, current: inHistory ? undefined : active,
+    }));
   } catch {
     if (storageWarning) return;
     storageWarning = true;
@@ -127,15 +135,15 @@ function render() {
   board.paint();
 }
 
-function openPuzzle(puzzle, reflect = true) {
+function openPuzzle(puzzle, reflect = true, resumeRecord) {
   stopClock();
   if (record) save();
   lastKey = `${puzzle.size}/${puzzle.seed}`;
-  if (!Object.hasOwn(library, lastKey)) {
-    library[lastKey] = { puzzle, marks: [], elapsed: 0, favorite: false };
+  record = library[lastKey] ?? resumeRecord;
+  if (!record) {
+    record = { puzzle, marks: [], elapsed: 0, favorite: false };
+    library[lastKey] = record;
   }
-  record = library[lastKey];
-  record.updated = Date.now();
   grid = makeGrid(puzzle.size);
   solver = new Solver(grid);
   marks = record.marks.length === grid.edgeCount ? [...record.marks] : Array(grid.edgeCount).fill(UNKNOWN);
@@ -188,13 +196,18 @@ function restartPuzzle() {
   const returnFocus = document.activeElement === $('restart');
   stopClock();
   delete record.assisted;
-  marks = Array(grid.edgeCount).fill(UNKNOWN);
+  replaceMarks(Array(grid.edgeCount).fill(UNKNOWN));
   trials = [];
   discardedStart = null;
   resetBoardControls();
   render();
   if (returnFocus) $('board').focus({ preventScroll: true });
   save();
+}
+
+function replaceMarks(next) {
+  if (marks.some((value, edge) => value !== next[edge])) record.lastPlayedAt = Date.now();
+  marks = next;
 }
 
 function edit(edge, value) {
@@ -204,6 +217,7 @@ function edit(edge, value) {
   if (trial && trial.startEdge === null) trial.startEdge = edge;
   clearFeedback();
   marks[edge] = value;
+  record.lastPlayedAt = Date.now();
   render();
 }
 
@@ -243,7 +257,7 @@ function restore(from, to) {
   const trial = trials.at(-1);
   to.push({ marks, startEdge: trial?.startEdge ?? null });
   const snapshot = from.pop();
-  marks = snapshot.marks;
+  replaceMarks(snapshot.marks);
   if (trial) trial.startEdge = snapshot.startEdge;
   discardedStart = null;
   clearFeedback();
@@ -320,7 +334,7 @@ function endTrial(keep) {
   undo = level.undo;
   redo = level.redo;
   if (!keep) {
-    marks = level.base;
+    replaceMarks(level.base);
     if (level.startEdge !== null) discardedStart = { edge: level.startEdge, level: depth };
   } else if (marks.some((value, edge) => value !== level.base[edge])) {
     const parent = trials.at(-1);
@@ -437,40 +451,93 @@ $('resume').onclick = () => setPaused(false);
 $('print').onclick = () => print();
 $('favorite').onclick = () => {
   record.favorite = !record.favorite;
+  if (record.favorite) library[lastKey] = record;
   syncControls();
   save();
 };
 
 function renderLibrary() {
   const list = $('library-list');
+  const favoritesOnly = $('only-favorites').checked;
   list.replaceChildren();
-  const records = Object.values(library).filter((entry) => !$('only-favorites').checked || entry.favorite)
-    .sort((a, b) => b.updated - a.updated);
-  for (const entry of records) {
+  const history = Object.entries(library);
+  $('clear-history').hidden = !history.length;
+  const records = history.filter(([, entry]) => !favoritesOnly || entry.favorite).reverse()
+    .sort(([, a], [, b]) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0));
+  for (const [key, entry] of records) {
     const li = document.createElement('li'), button = document.createElement('button');
     const label = document.createElement('span'), info = document.createElement('small');
+    const played = document.createElement('small'), playedLabel = document.createElement('span');
+    li.className = 'library-entry';
     button.type = 'button';
-    button.className = 'quiet';
+    button.className = 'quiet library-open';
+    label.className = 'library-title';
     label.textContent = `${entry.puzzle.size}×${entry.puzzle.size} · ${entry.puzzle.seed}`;
-    info.textContent = entry.best !== undefined ? `Best ${displayTime(entry.best)}` : entry.complete ? 'Solved' : 'In progress';
-    button.append(label, info);
+    played.title = 'Last played';
+    playedLabel.className = 'sr-only';
+    playedLabel.textContent = 'Last played ';
+    played.append(playedLabel);
+    if (Number.isFinite(entry.lastPlayedAt)) {
+      const time = document.createElement('time');
+      time.dateTime = new Date(entry.lastPlayedAt).toISOString();
+      time.textContent = historyDate.format(entry.lastPlayedAt);
+      played.append(time);
+    } else {
+      played.append('—');
+    }
+    const completionTime = historyCompletionTime(entry);
+    info.className = 'library-status';
+    info.textContent = completionTime === null ? 'In progress' : `Solved in ${displayTime(completionTime)}`;
+    button.append(label, played, info);
     button.onclick = () => {
       endJob();
       generationState('', false);
       $('library').close();
       openPuzzle(entry.puzzle);
     };
-    li.append(button);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'icon-btn library-delete';
+    remove.setAttribute('aria-label', `Delete puzzle ${key} from history`);
+    remove.title = 'Delete from history';
+    remove.innerHTML = `<span data-icon="trash">${icon('trash')}</span>`;
+    remove.onclick = () => removeHistory(key);
+    li.append(button, remove);
     list.append(li);
   }
   if (!records.length) {
     const li = document.createElement('li');
-    li.textContent = 'No favorites yet.';
+    li.textContent = history.length ? 'No favorites yet.' : 'No puzzle history yet.';
     list.append(li);
   }
 }
 
+function historyCompletionTime(entry) {
+  if (entry.completionTime !== undefined) return entry.completionTime;
+  // Older saves recorded past completions even after the player restarted.
+  if (!entry.complete || entry.trial || entry.trials?.length) return null;
+  const grid = makeGrid(entry.puzzle.size);
+  return inspectLoop(grid, entry.puzzle.black, entry.marks).solved ? entry.elapsed : null;
+}
+
+function removeHistory(key) {
+  const all = key === undefined;
+  const question = all ? 'Clear all puzzle history, including favorites?' : `Delete puzzle ${key} from history?`;
+  if (!confirm(question)) return;
+  const list = $('library-list');
+  const index = [...list.querySelectorAll('.library-delete')].indexOf(document.activeElement);
+  if (all) library = {};
+  else delete library[key];
+  if (!Object.hasOwn(library, lastKey)) record.favorite = false;
+  syncControls();
+  save();
+  renderLibrary();
+  const remaining = list.querySelectorAll('.library-delete');
+  (remaining[Math.min(index, remaining.length - 1)] ?? $('only-favorites')).focus();
+}
+
 $('only-favorites').onchange = renderLibrary;
+$('clear-history').onclick = () => removeHistory();
 for (const button of document.querySelectorAll('[data-dialog]')) {
   button.onclick = () => {
     if (button.dataset.dialog === 'library') renderLibrary();
@@ -550,6 +617,31 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { stopClock(); save(); });
 window.addEventListener('pageshow', clock);
+window.addEventListener('storage', (event) => {
+  if (event.key !== storageKey || !event.newValue) return;
+  let incoming;
+  try { incoming = JSON.parse(event.newValue)?.library; } catch { return; }
+  if (!incoming) return;
+  const keys = Object.keys(library);
+  const historyChanged = keys.length !== Object.keys(incoming).length ||
+    keys.some((key) => {
+      const before = library[key], after = incoming[key];
+      return !after || before.lastPlayedAt !== after.lastPlayedAt ||
+        before.completionTime !== after.completionTime || before.favorite !== after.favorite;
+    });
+  const favorite = incoming[lastKey]?.favorite ?? false;
+  if (Object.hasOwn(incoming, lastKey)) {
+    const playedAt = incoming[lastKey].lastPlayedAt;
+    if (playedAt > (record.lastPlayedAt ?? 0)) record.lastPlayedAt = playedAt;
+    incoming[lastKey] = record;
+  }
+  library = incoming;
+  if (record.favorite !== favorite) {
+    record.favorite = favorite;
+    syncControls();
+  }
+  if (historyChanged && $('library').open) renderLibrary();
+});
 setInterval(() => { if (startedAt !== null) save(); }, 12000);
 
 setTheme();
@@ -557,7 +649,8 @@ const query = new URLSearchParams(location.search);
 const requestedSize = Number(query.get('size')), requestedSeed = query.get('seed');
 const requested = SIZES.includes(requestedSize) && seedPattern.test(requestedSeed ?? '');
 const requestedKey = `${requestedSize}/${requestedSeed}`;
-openPuzzle((requested && library[requestedKey]?.puzzle) || library[lastKey]?.puzzle || firstPuzzle, false);
+const initialRecord = (requested && library[requestedKey]) || library[lastKey] || savedCurrent;
+openPuzzle(initialRecord?.puzzle || firstPuzzle, false, initialRecord);
 if (requested && requestedKey !== lastKey) {
   if (requestedKey === `${firstPuzzle.size}/${firstPuzzle.seed}`) openPuzzle(firstPuzzle);
   else startJob(requestedSize, requestedSeed, true);
