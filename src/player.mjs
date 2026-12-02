@@ -245,11 +245,10 @@ function showHint() {
   const action = hint.value === ON ? 'draw a line on' : 'put an X on';
   const reasons = {
     conflict: 'Erase the highlighted mark. It conflicts with the solution.',
-    degree: hint.value === ON ? `${loc(hint.cell)} needs two lines and has only two available edges.` :
-      `${loc(hint.cell)} already has two lines. Cross out its remaining edges.`,
+    degree: `${loc(hint.cell)} needs two lines and has only two available edges.`,
     subloop: 'A line here would close the loop before it visits every white cell.',
     parity: `The checkerboard balance forces this move. You must ${action} the highlighted edge.`,
-    solution: `To match the solution, ${action} the highlighted edge.`,
+    solution: 'The solution uses the highlighted edge.',
   };
   feedback(reasons[hint.kind]);
   syncControls();

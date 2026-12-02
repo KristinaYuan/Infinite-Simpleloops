@@ -191,7 +191,8 @@ export class Solver {
           const edge = incident[offset + d];
           if (state[edge] !== UNKNOWN) continue;
           const value = on === 2 ? OFF : ON;
-          if (explain) return { edge, value, cell, kind: 'degree' };
+          // A filled cell rules out its other edges without visible crosses.
+          if (explain && value === ON) return { edge, value, cell, kind: 'degree' };
           state[edge] = value;
           const next = neighbors[offset + d];
           if (!queued[next]) {
@@ -218,8 +219,10 @@ export class Solver {
       for (let edge = 0; edge < edgeCount; edge++) {
         if (state[edge] !== UNKNOWN) continue;
         const root = this.find(a[edge]);
-        if (-parent[root] < this.active && root === this.find(b[edge])) {
-          if (explain) return { edge, value: OFF, kind: 'subloop' };
+        const pathSize = -parent[root];
+        if (pathSize < this.active && root === this.find(b[edge])) {
+          // Three sides of a single square also make the exclusion visible.
+          if (explain && pathSize > 4) return { edge, value: OFF, kind: 'subloop' };
           state[edge] = OFF;
           changed = true;
         } else {
@@ -318,12 +321,14 @@ export class Solver {
     if (!this.initialize(black, marks)) return null;
     const step = this.propagate(undefined, true);
     if (typeof step === 'object') return step;
+    if (step <= 0) return null;
     const initial = this.state.slice();
     if (this.forceAlternating(solution)) {
-      const edge = initial.findIndex((value, e) => value === UNKNOWN && this.state[e] !== UNKNOWN);
+      let edge = initial.findIndex((value, e) => value === UNKNOWN && this.state[e] === ON);
+      if (edge < 0) edge = initial.findIndex((value, e) => value === UNKNOWN && this.state[e] === OFF);
       return { edge, value: this.state[edge], kind: 'parity' };
     }
-    const edge = initial.findIndex((value) => value === UNKNOWN);
-    return edge < 0 ? null : { edge, value: solution[edge], kind: 'solution' };
+    const edge = initial.findIndex((value, e) => value === UNKNOWN && solution[e] === ON);
+    return edge < 0 ? null : { edge, value: ON, kind: 'solution' };
   }
 }

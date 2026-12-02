@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeGrid, inspectLoop, Solver } from '../src/solver.mjs';
+import { makeGrid, inspectLoop, Solver, ON, OFF, UNKNOWN } from '../src/solver.mjs';
 import { generate } from '../src/generator.mjs';
 import firstPuzzle from '../src/first-puzzle.mjs';
 
@@ -70,4 +70,40 @@ test('the opening puzzle is reproducible and has one solution', () => {
   assert.deepEqual(result.value, firstPuzzle);
   assert.equal(inspectLoop(grid, black, solution).solved, true);
   assert.equal(new Solver(grid).verify(black).status, 'unique');
+});
+
+test('hints skip unused edges at filled cells and show the final line', () => {
+  const { size, black, solution } = firstPuzzle;
+  const solver = new Solver(makeGrid(size));
+  const lastLine = solution.lastIndexOf(ON);
+  const marks = solution.map((value, edge) => value === ON && edge !== lastLine ? ON : UNKNOWN);
+  const hint = solver.hint(black, marks, solution);
+  assert.equal(hint.edge, lastLine);
+  assert.equal(hint.value, ON);
+  assert.equal(marks[lastLine], UNKNOWN);
+  assert.equal(marks.includes(OFF), false);
+  marks[lastLine] = ON;
+  assert.equal(solver.hint(black, marks, solution), null);
+});
+
+test('hints silently exclude an open square and still explain a longer subloop', () => {
+  const grid = makeGrid(8);
+  const solver = new Solver(grid);
+  const black = grid.cells.map(() => 0);
+  const edgeBetween = (a, b) => grid.a.findIndex((cell, edge) =>
+    cell === Math.min(a, b) && grid.b[edge] === Math.max(a, b));
+  const closingEdge = edgeBetween(18, 26);
+  const corners = [[1, 0, 8], [6, 7, 15], [48, 56, 57], [55, 63, 62]];
+  const closePath = (path) => {
+    const marks = Array(grid.edgeCount).fill(UNKNOWN);
+    for (const cells of [...corners, path]) {
+      for (let i = 1; i < cells.length; i++) marks[edgeBetween(cells[i - 1], cells[i])] = ON;
+    }
+    assert.equal(solver.initialize(black, marks), true);
+    return solver.propagate(undefined, true);
+  };
+  assert.equal(typeof closePath([18, 19, 27, 26]), 'number');
+  assert.equal(solver.state[closingEdge], OFF);
+  assert.deepEqual(closePath([18, 19, 20, 28, 27, 26]),
+    { edge: closingEdge, value: OFF, kind: 'subloop' });
 });
