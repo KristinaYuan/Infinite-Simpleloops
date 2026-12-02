@@ -2,7 +2,7 @@
 
 画一条闭合的线，恰好经过每个白格一次。线只能横着或竖着走，要避开黑格。
 
-在线试玩目前限发布账号访问。**[打开 Simple Loop](https://simple-loop-folio.coygiraffe256.chatgpt.site)**
+**[打开 Simple Loop](https://kristinayuan.github.io/Infinite-Simpleloops/)**
 
 ## 怎么玩
 
@@ -11,5 +11,3 @@
 - 卡住了可以点 **Hint** 看下一步，或点 **Check** 检查已经画好的部分。
 
 想换题时，选 10×10、12×12、15×15 或 20×20，再点 **Generate**。每道题都有唯一解，做题进度会自动保存在当前浏览器里。
-
-[在本地玩](DEVELOPMENT.md#本地运行) · [开发与部署](DEVELOPMENT.md)
