@@ -140,6 +140,7 @@ h2 { font-size: 1.25rem; line-height: 1.35; margin: 0 0 12px; }
 .assist label, .setting-row { display: flex; align-items: center; gap: 9px; min-height: 40px; font-size: .92rem; }
 .assist input, .setting-row input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .assist .text-btn { margin-top: 4px; }
+.trial-level { margin: 8px 0; color: var(--accent); font-size: .9rem; font-weight: 650; }
 .puzzle-footer { margin-top: 18px; padding-top: 9px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 #seed { font-family: var(--mono); overflow-wrap: anywhere; }
 dialog {

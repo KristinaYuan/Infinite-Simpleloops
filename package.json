@@ -1,0 +1,7 @@
+{
+  "name": "infinite-simpleloops",
+  "private": true,
+  "scripts": {
+    "dev": "node tools/dev-server.mjs"
+  }
+}

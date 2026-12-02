@@ -10,7 +10,7 @@ const seedPattern = /^[a-z0-9-]{1,48}$/;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const settings = { errors: true, unvisited: false, parity: false, blocked: false, prefetch: true };
 let library = {}, lastKey, record, grid, solver, status, marks;
-let undo = [], redo = [], editBase = null, trial = null, trialHistory = null;
+let undo = [], redo = [], editBase = null, trials = [], discardedStart = null;
 let keyboardTool = ON, checked = null, hint = null, paused = false, startedAt = null;
 let job = null, ready = null, prefetchTimer = null, storageWarning = false;
 
@@ -26,7 +26,7 @@ try {
 } catch {}
 
 const board = setupBoard($('board'),
-  () => ({ grid, puzzle: record?.puzzle, marks, trial, status, settings, hint, paused, checked, keyboardTool }),
+  () => ({ grid, puzzle: record?.puzzle, marks, trials, discardedStart, status, settings, hint, paused, checked, keyboardTool }),
   edit, commit, (text) => { $('cursor-info').textContent = text; });
 
 function displayTime(ms) {
@@ -57,7 +57,9 @@ function clock() {
 function save() {
   if (!record) return;
   record.marks = [...marks];
-  record.trial = trial;
+  record.trials = trials.map(({ base, startEdge }) => ({ base, startEdge }));
+  record.discardedStart = discardedStart;
+  delete record.trial;
   const snapshot = { ...library, [lastKey]: { ...record, elapsed: elapsed() } };
   try {
     localStorage.setItem(storageKey, JSON.stringify({ library: snapshot, lastKey, settings }));
@@ -82,10 +84,22 @@ function syncControls() {
   $('hint').disabled = paused || status.solved;
   $('hint').lastElementChild.textContent = hint ? 'Apply Hint' : 'Hint';
   $('check').disabled = paused;
-  $('trial').hidden = !!trial;
+  const depth = trials.length;
+  $('trial').hidden = depth > 0;
   $('trial').disabled = paused || status.solved;
-  $('trial-actions').hidden = !trial;
+  $('trial-actions').hidden = depth === 0;
+  $('trial-further').disabled = paused || status.solved;
   $('trial-apply').disabled = $('trial-discard').disabled = paused;
+  $('trial-level').textContent = `Trial ${depth}`;
+  const startEdge = trials.at(-1)?.startEdge;
+  const anchor = discardedStart ?? (startEdge == null ? null : { edge: startEdge, level: depth });
+  let description = depth ? `Trial ${depth} active.` : '';
+  if (anchor) {
+    const loc = (cell) => `row ${Math.floor(cell / grid.size) + 1}, column ${cell % grid.size + 1}`;
+    const kind = discardedStart ? 'Discarded trial' : 'Trial';
+    description = `${kind} ${anchor.level} started between ${loc(grid.a[anchor.edge])} and ${loc(grid.b[anchor.edge])}.`;
+  }
+  if ($('trial-location').textContent !== description) $('trial-location').textContent = description;
   $('paused').hidden = !paused;
   $('board').tabIndex = paused ? -1 : 0;
   $('pause').firstElementChild.innerHTML = icon(paused ? 'play' : 'pause');
@@ -114,11 +128,20 @@ function openPuzzle(puzzle, reflect = true) {
   grid = makeGrid(puzzle.size);
   solver = new Solver(grid);
   marks = record.marks.length === grid.edgeCount ? [...record.marks] : Array(grid.edgeCount).fill(UNKNOWN);
-  trial = record.trial ?? null;
+  const savedTrials = record.trials ?? (record.trial ? [{
+    base: record.trial,
+    startEdge: marks.findIndex((value, edge) => value !== record.trial[edge]),
+  }] : []);
+  trials = savedTrials.filter(({ base }) => base.length === grid.edgeCount)
+    .map(({ base, startEdge }) => ({
+      base, startEdge: Number.isInteger(startEdge) && startEdge >= 0 && startEdge < grid.edgeCount ? startEdge : null,
+      undo: [], redo: [],
+    }));
+  discardedStart = record.discardedStart ?? null;
   paused = false;
   undo = [];
   redo = [];
-  editBase = checked = hint = trialHistory = null;
+  editBase = checked = hint = null;
   board.reset();
   if (reflect) {
     const url = new URL(location.href);
@@ -133,7 +156,7 @@ function openPuzzle(puzzle, reflect = true) {
   $('seed').textContent = `Puzzle ${puzzle.size}/${puzzle.seed}`;
   feedback('');
   render();
-  if (status.solved && !trial) feedback(`Solved in ${displayTime(elapsed())}`, 'success');
+  if (status.solved && !trials.length) feedback(`Solved in ${displayTime(elapsed())}`, 'success');
   save();
   schedulePrefetch();
 }
@@ -144,8 +167,10 @@ function clearFeedback() {
 }
 
 function edit(edge, value) {
-  if (paused) return;
-  editBase ??= marks.slice();
+  if (paused || marks[edge] === value) return;
+  startMove();
+  const trial = trials.at(-1);
+  if (trial && trial.startEdge === null) trial.startEdge = edge;
   clearFeedback();
   marks[edge] = value;
   record.started = true;
@@ -154,8 +179,8 @@ function edit(edge, value) {
 
 function finishMove() {
   render();
-  if (status.solved && trial) {
-    feedback('The trial completes the loop. Keep it to finish the puzzle.', 'success');
+  if (status.solved && trials.length) {
+    feedback('Loop complete. Keep your trial changes to finish.', 'success');
   } else if (status.solved) {
     const time = elapsed();
     record.complete = true;
@@ -165,19 +190,32 @@ function finishMove() {
   save();
 }
 
-function commit() {
-  if (!editBase) return;
-  undo.push(editBase);
+function startMove() {
+  editBase ??= { marks: marks.slice(), startEdge: trials.at(-1)?.startEdge ?? null };
+  discardedStart = null;
+}
+
+function rememberMove(snapshot) {
+  undo.push(snapshot);
   if (undo.length > 150) undo.shift();
   redo = [];
+}
+
+function commit() {
+  if (!editBase) return;
+  rememberMove(editBase);
   editBase = null;
   finishMove();
 }
 
 function restore(from, to) {
   if (paused || board.busy() || !from.length) return;
-  to.push(marks);
-  marks = from.pop();
+  const trial = trials.at(-1);
+  to.push({ marks, startEdge: trial?.startEdge ?? null });
+  const snapshot = from.pop();
+  marks = snapshot.marks;
+  if (trial) trial.startEdge = snapshot.startEdge;
+  discardedStart = null;
   clearFeedback();
   finishMove();
 }
@@ -235,31 +273,34 @@ function check() {
   board.paint();
 }
 
-$('trial').onclick = () => {
-  if (board.busy()) return;
-  trial = marks.slice();
-  trialHistory = { undo, redo };
+function beginTrial() {
+  if (paused || status.solved || board.busy()) return;
+  trials.push({ base: marks.slice(), startEdge: null, undo, redo });
   undo = [];
   redo = [];
-  feedback('Trial lines are dashed.');
+  clearFeedback();
   render();
+  if (trials.length === 1) $('board').focus({ preventScroll: true });
   save();
-};
+}
 
 function endTrial(keep) {
-  if (!trial || board.busy()) return;
-  const branch = trial;
-  trial = null;
-  if (!keep) marks = branch;
-  undo = trialHistory?.undo ?? [];
-  redo = trialHistory?.redo ?? [];
-  trialHistory = null;
-  if (keep && marks.some((value, e) => value !== branch[e])) {
-    undo.push(branch);
-    redo = [];
+  const depth = trials.length;
+  if (!depth || paused || board.busy()) return;
+  const level = trials.pop();
+  undo = level.undo;
+  redo = level.redo;
+  if (!keep) {
+    marks = level.base;
+    if (level.startEdge !== null) discardedStart = { edge: level.startEdge, level: depth };
+  } else if (marks.some((value, edge) => value !== level.base[edge])) {
+    const parent = trials.at(-1);
+    rememberMove({ marks: level.base, startEdge: parent?.startEdge ?? null });
+    if (parent && parent.startEdge === null) parent.startEdge = level.startEdge;
   }
   clearFeedback();
   finishMove();
+  if (!trials.length) $('board').focus({ preventScroll: true });
 }
 
 function randomSeed() {
@@ -358,13 +399,14 @@ $('undo').onclick = () => restore(undo, redo);
 $('redo').onclick = () => restore(redo, undo);
 $('restart').onclick = () => {
   if (board.busy()) return;
-  editBase = marks.slice();
+  startMove();
   marks.fill(UNKNOWN);
   clearFeedback();
   commit();
 };
 $('hint').onclick = showHint;
 $('check').onclick = check;
+$('trial').onclick = $('trial-further').onclick = beginTrial;
 $('trial-apply').onclick = () => endTrial(true);
 $('trial-discard').onclick = () => endTrial(false);
 $('pause').onclick = () => setPaused(!paused);

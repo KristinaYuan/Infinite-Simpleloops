@@ -37,6 +37,7 @@
           <canvas id="board" tabindex="0" role="application" aria-label="Simple Loop grid" aria-describedby="keyboard-guide"></canvas>
           <span id="keyboard-guide" class="sr-only">Use the arrow keys to move. Hold Shift to mark an edge. Press L to draw lines or X to place crosses.</span>
           <span id="cursor-info" class="sr-only" aria-live="polite"></span>
+          <span id="trial-location" class="sr-only" aria-live="polite"></span>
           <div id="paused" class="board-overlay" hidden>
             <div><h2>Paused</h2><button type="button" id="resume">Resume</button></div>
           </div>
@@ -77,9 +78,13 @@
           <label><input type="checkbox" data-setting="unvisited">Show unvisited cells</label>
           <label><input type="checkbox" data-setting="parity">Checkerboard shading</label>
           <button type="button" id="trial" class="text-btn"><span data-icon="flask"></span>Trial mode</button>
-          <div id="trial-actions" class="tool-pair" hidden>
-            <button type="button" id="trial-apply">Keep trial</button>
-            <button type="button" id="trial-discard">Discard trial</button>
+          <div id="trial-actions" hidden>
+            <p id="trial-level" class="trial-level"></p>
+            <div class="tool-pair">
+              <button type="button" id="trial-apply">Keep trial</button>
+              <button type="button" id="trial-discard">Discard trial</button>
+            </div>
+            <button type="button" id="trial-further" class="text-btn"><span data-icon="flask"></span>Enter further trial</button>
           </div>
         </section>
       </aside>

@@ -7,7 +7,7 @@ export function setupBoard(canvas, read, edit, commit, announce) {
 
   function draw() {
     frame = 0;
-    const { grid, puzzle, marks, trial, status, settings, hint, checked } = read();
+    const { grid, puzzle, marks, trials, discardedStart, status, settings, hint, checked } = read();
     if (!grid) return;
     const { size, count, a, b, color, edgeCount } = grid;
     const pixels = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
@@ -70,7 +70,7 @@ export function setupBoard(canvas, read, edit, commit, announce) {
       if (value === UNKNOWN && !(blocked && settings.blocked)) continue;
       const error = checked?.has(edge) || showErrors && (status.invalid.has(edge) || value === ON &&
         status.closed.has(from) && status.closed.has(to));
-      const trialMark = trial && trial[edge] !== value;
+      const trialMark = trials.some(({ base }) => base[edge] !== value);
       ctx.strokeStyle = ink(error ? '--board-error' : trialMark ? '--board-trial' :
         value === ON ? '--board-line' : blocked ? '--board-neutral' : '--board-mark');
       ctx.lineWidth = value === ON ? unit * .115 : Math.max(devicePixelRatio, unit * .046);
@@ -90,6 +90,36 @@ export function setupBoard(canvas, read, edit, commit, announce) {
         }
       }
     }
+
+    const starts = new Map();
+    for (const [index, trial] of trials.entries()) {
+      if (trial.startEdge !== null) starts.set(trial.startEdge, index + 1);
+    }
+    if (discardedStart) starts.set(discardedStart.edge, discardedStart.level);
+    if (!starts.size) return;
+
+    const fontSize = Math.max(10 * devicePixelRatio, Math.min(12 * devicePixelRatio, unit * .28));
+    const labelGap = 2 * devicePixelRatio;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const [edge, level] of starts) {
+      const from = a[edge], to = b[edge], text = String(level);
+      const discarded = discardedStart?.edge === edge;
+      const horizontal = to - from === 1;
+      const midX = (x(from) + x(to)) / 2, midY = (y(from) + y(to)) / 2;
+      ctx.font = `${discarded ? 'italic ' : ''}650 ${fontSize}px ${ink('--body')}`;
+      ctx.fillStyle = ink(discarded ? '--board-hint' : '--accent');
+      if (horizontal) {
+        const offset = fontSize / 2 + labelGap;
+        ctx.fillText(text, midX, midY + (midY < fontSize + labelGap ? offset : -offset));
+      } else {
+        const width = ctx.measureText(text).width;
+        const offset = width / 2 + labelGap;
+        ctx.fillText(text, midX + (midX + width + labelGap > pixels ? -offset : offset), midY);
+      }
+    }
+    ctx.restore();
   }
 
   function paint() {
