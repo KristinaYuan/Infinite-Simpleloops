@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Generate and solve Simple Loop puzzles in your browser.">
-  <title>Simple Loop · Loop Notebook</title>
+  <title>Simple Loop</title>
   <script src="./src/theme-init.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./src/player.mjs"></script>
@@ -12,8 +12,8 @@
 <body>
   <header class="masthead">
     <div class="masthead-inner">
-      <a class="wordmark" href="./" aria-label="Loop Notebook home">
-        <span class="brand-icon" data-icon="loop" aria-hidden="true"></span> Loop Notebook
+      <a class="wordmark" href="./" aria-label="infinite puzzles home">
+        <span class="brand-icon" data-icon="loop" aria-hidden="true"></span> infinite puzzles
       </a>
       <nav class="head-actions" aria-label="Game menu">
         <a class="head-link" href="./rules.html"><span data-icon="book"></span>Rules</a>
@@ -55,6 +55,7 @@
             <label><input type="radio" name="size" value="20"><span>20×20</span></label>
           </fieldset>
           <button type="button" class="primary wide" id="generate"><span data-icon="spark"></span>Generate</button>
+          <button type="button" class="text-btn open-by-id" data-dialog="open-dialog">Open by ID</button>
           <div id="generation" class="generation" hidden>
             <span id="generation-status" role="status"></span>
             <button type="button" class="text-btn" id="cancel">Cancel</button>
@@ -115,15 +116,31 @@
     <h2 id="library-title">History</h2>
     <div class="history-controls">
       <label class="setting-row"><input type="checkbox" id="only-favorites">Favorites only</label>
-      <button type="button" class="text-btn" id="clear-history" hidden>Clear history</button>
+      <div class="history-actions">
+        <button type="button" class="text-btn" id="export-history" hidden>Export JSON</button>
+        <button type="button" class="text-btn" id="clear-history" hidden>Clear history</button>
+      </div>
     </div>
     <ul class="library-list" id="library-list"></ul>
+  </dialog>
+  <dialog id="open-dialog" aria-labelledby="open-title">
+    <form method="dialog" class="dialog-close"><button type="submit" class="icon-btn" aria-label="Close"><span data-icon="x"></span></button></form>
+    <h2 id="open-title">Open puzzle</h2>
+    <form id="open-form">
+      <label for="puzzle-id">Puzzle ID or link</label>
+      <div class="input-row">
+        <input id="puzzle-id" type="text" placeholder="10/folio-0" aria-describedby="open-error" required autofocus spellcheck="false" autocapitalize="none" autocomplete="off">
+        <button type="submit" class="primary">Open</button>
+      </div>
+      <label class="setting-row open-size">Grid size (seed only)<select id="open-size"></select></label>
+      <p class="feedback" data-tone="error" id="open-error" role="alert" hidden></p>
+    </form>
   </dialog>
   <dialog id="share-dialog" aria-labelledby="share-title">
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-btn" aria-label="Close"><span data-icon="x"></span></button></form>
     <h2 id="share-title">Share</h2>
     <label for="share-url">Puzzle link</label>
-    <div class="share-row"><input id="share-url" type="url" readonly><button type="button" id="copy" class="primary">Copy</button></div>
+    <div class="input-row"><input id="share-url" type="url" readonly><button type="button" id="copy" class="primary">Copy</button></div>
     <p id="copy-status" role="status"></p>
   </dialog>
 </body>

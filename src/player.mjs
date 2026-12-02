@@ -350,6 +350,37 @@ function randomSeed() {
   return Array.from(crypto.getRandomValues(new Uint32Array(2)), (value) => value.toString(36)).join('-');
 }
 
+function puzzleAddress(size, seed) {
+  const gridSize = Number(size);
+  return SIZES.includes(gridSize) && seedPattern.test(seed ?? '') ? { size: gridSize, seed } : null;
+}
+
+function addressFromQuery(query) {
+  return puzzleAddress(query.get('size'), query.get('seed'));
+}
+
+function addressFromInput(value, size) {
+  const input = value.trim().replace(/^puzzle\s+/i, '');
+  if (seedPattern.test(input)) return puzzleAddress(size, input);
+  const id = /^(\d+)\/([^/]+)$/.exec(input);
+  if (id) return puzzleAddress(id[1], id[2]);
+  try {
+    const query = input.includes('?') ? new URL(input, location.href).searchParams : new URLSearchParams(input);
+    return addressFromQuery(query);
+  } catch {
+    return null;
+  }
+}
+
+function puzzleUrl({ size, seed }) {
+  const url = new URL(location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('size', size);
+  url.searchParams.set('seed', seed);
+  return url.href;
+}
+
 function generationState(message, working) {
   $('generation').hidden = !message;
   const statusText = $('generation-status');
@@ -425,7 +456,11 @@ function startJob(size, seed, foreground) {
     endJob();
     if (data.type === 'puzzle') ready = data.puzzle;
     else if (task.foreground) {
-      generationState(data.type === 'exhausted' ? 'Could not find a puzzle this time. Try again.' : 'Could not generate a puzzle. Try again.', false);
+      let message = 'Could not generate a puzzle. Try again.';
+      if (data.type === 'exhausted') {
+        message = seed ? 'Could not open this puzzle. Check its ID and grid size.' : 'Could not find a puzzle this time. Try again.';
+      }
+      generationState(message, false);
     }
   };
   worker.onerror = () => {
@@ -434,6 +469,23 @@ function startJob(size, seed, foreground) {
     if (task.foreground) generationState('Could not start the puzzle generator.', false);
   };
   worker.postMessage({ size, seeds: seed ? [seed] : [randomSeed(), randomSeed(), randomSeed()] });
+}
+
+function openAddress({ size, seed }) {
+  const key = `${size}/${seed}`;
+  if (key === lastKey) {
+    if (job?.foreground) endJob();
+    generationState('', false);
+    return;
+  }
+  const puzzle = library[key]?.puzzle ?? (size === firstPuzzle.size && seed === firstPuzzle.seed ? firstPuzzle : null);
+  if (!puzzle) {
+    startJob(size, seed, true);
+    return;
+  }
+  endJob();
+  generationState('', false);
+  openPuzzle(puzzle);
 }
 
 $('generate').onclick = () => startJob(Number(document.querySelector('input[name=size]:checked').value), null, true);
@@ -456,14 +508,18 @@ $('favorite').onclick = () => {
   save();
 };
 
+function historyEntries() {
+  return Object.entries(library).reverse()
+    .sort(([, a], [, b]) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0));
+}
+
 function renderLibrary() {
   const list = $('library-list');
   const favoritesOnly = $('only-favorites').checked;
   list.replaceChildren();
-  const history = Object.entries(library);
-  $('clear-history').hidden = !history.length;
-  const records = history.filter(([, entry]) => !favoritesOnly || entry.favorite).reverse()
-    .sort(([, a], [, b]) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0));
+  const history = historyEntries();
+  $('clear-history').hidden = $('export-history').hidden = !history.length;
+  const records = history.filter(([, entry]) => !favoritesOnly || entry.favorite);
   for (const [key, entry] of records) {
     const li = document.createElement('li'), button = document.createElement('button');
     const label = document.createElement('span'), info = document.createElement('small');
@@ -473,6 +529,15 @@ function renderLibrary() {
     button.className = 'quiet library-open';
     label.className = 'library-title';
     label.textContent = `${entry.puzzle.size}×${entry.puzzle.size} · ${entry.puzzle.seed}`;
+    if (entry.favorite) {
+      const favorite = document.createElement('span');
+      favorite.className = 'library-favorite';
+      favorite.setAttribute('role', 'img');
+      favorite.setAttribute('aria-label', 'Favorite');
+      favorite.title = 'Favorite';
+      favorite.textContent = '★';
+      label.append(favorite);
+    }
     played.title = 'Last played';
     playedLabel.className = 'sr-only';
     playedLabel.textContent = 'Last played ';
@@ -520,6 +585,38 @@ function historyCompletionTime(entry) {
   return inspectLoop(grid, entry.puzzle.black, entry.marks).solved ? entry.elapsed : null;
 }
 
+function exportHistory() {
+  save();
+  const puzzles = historyEntries().map(([id, entry]) => {
+    const { size, seed, black } = entry.puzzle;
+    const completedIn = historyCompletionTime(entry);
+    return {
+      id, size, seed, url: puzzleUrl(entry.puzzle),
+      favorite: entry.favorite,
+      lastPlayedAt: Number.isFinite(entry.lastPlayedAt) ? new Date(entry.lastPlayedAt).toISOString() : null,
+      status: completedIn === null ? 'in_progress' : 'completed',
+      elapsedMs: Math.round(entry === record ? elapsed() : entry.elapsed),
+      completionTimeMs: completedIn === null ? null : Math.round(completedIn),
+      black, marks: entry.marks,
+      trials: entry.trials ?? (entry.trial ? [{ base: entry.trial, startEdge: null }] : []),
+    };
+  });
+  const data = {
+    version: 1, exportedAt: new Date().toISOString(),
+    markValues: { unknown: UNKNOWN, excluded: OFF, line: ON },
+    puzzles,
+  };
+  const file = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'simple-loop-history.json';
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function removeHistory(key) {
   const all = key === undefined;
   const question = all ? 'Clear all puzzle history, including favorites?' : `Delete puzzle ${key} from history?`;
@@ -538,20 +635,40 @@ function removeHistory(key) {
 
 $('only-favorites').onchange = renderLibrary;
 $('clear-history').onclick = () => removeHistory();
+$('export-history').onclick = exportHistory;
+for (const size of SIZES) $('open-size').append(new Option(`${size}×${size}`, size));
+function openError(message) {
+  $('puzzle-id').setAttribute('aria-invalid', !!message);
+  $('open-error').textContent = message;
+  $('open-error').hidden = !message;
+}
+
+$('puzzle-id').oninput = () => openError('');
+$('open-form').onsubmit = (event) => {
+  event.preventDefault();
+  const address = addressFromInput($('puzzle-id').value, $('open-size').value);
+  if (!address) {
+    openError('Enter a puzzle ID such as 10/folio-0, a seed, or a puzzle link.');
+    $('puzzle-id').focus();
+    return;
+  }
+  $('open-dialog').close();
+  openAddress(address);
+};
 for (const button of document.querySelectorAll('[data-dialog]')) {
   button.onclick = () => {
     if (button.dataset.dialog === 'library') renderLibrary();
+    if (button.dataset.dialog === 'open-dialog') {
+      $('open-form').reset();
+      $('open-size').value = document.querySelector('input[name=size]:checked').value;
+      openError('');
+    }
     $(button.dataset.dialog).showModal();
   };
 }
 
 $('share').onclick = () => {
-  const url = new URL(location.href);
-  url.search = '';
-  url.hash = '';
-  url.searchParams.set('size', record.puzzle.size);
-  url.searchParams.set('seed', record.puzzle.seed);
-  $('share-url').value = url.href;
+  $('share-url').value = puzzleUrl(record.puzzle);
   $('copy-status').textContent = '';
   $('share-dialog').showModal();
 };
@@ -645,13 +762,7 @@ window.addEventListener('storage', (event) => {
 setInterval(() => { if (startedAt !== null) save(); }, 12000);
 
 setTheme();
-const query = new URLSearchParams(location.search);
-const requestedSize = Number(query.get('size')), requestedSeed = query.get('seed');
-const requested = SIZES.includes(requestedSize) && seedPattern.test(requestedSeed ?? '');
-const requestedKey = `${requestedSize}/${requestedSeed}`;
-const initialRecord = (requested && library[requestedKey]) || library[lastKey] || savedCurrent;
+const requested = addressFromQuery(new URLSearchParams(location.search));
+const initialRecord = (requested && library[`${requested.size}/${requested.seed}`]) || library[lastKey] || savedCurrent;
 openPuzzle(initialRecord?.puzzle || firstPuzzle, false, initialRecord);
-if (requested && requestedKey !== lastKey) {
-  if (requestedKey === `${firstPuzzle.size}/${firstPuzzle.seed}`) openPuzzle(firstPuzzle);
-  else startJob(requestedSize, requestedSeed, true);
-}
+if (requested) openAddress(requested);

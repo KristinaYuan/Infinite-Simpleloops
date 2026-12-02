@@ -133,6 +133,7 @@ h2 { font-size: 1.25rem; line-height: 1.35; margin: 0 0 12px; }
 .primary, .primary:not(:disabled):hover { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
 .primary:not(:disabled):hover { background: var(--accent-hover); }
 .wide { width: 100%; }
+.open-by-id, .open-size { margin-top: 8px; }
 .generation { align-items: baseline; margin-top: 5px; font-size: .85rem; color: var(--muted); }
 .tool-pair, .action-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .action-row { grid-template-columns: repeat(3, 1fr); margin: 4px 0; gap: 2px; }
@@ -153,7 +154,8 @@ dialog h2 { padding-right: 35px; }
 dialog p:last-child { margin-bottom: 0; }
 .dialog-close { position: absolute; top: 13px; right: 13px; }
 .setting-row select { margin-left: auto; }
-.history-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.history-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; }
+.history-actions { display: flex; gap: 6px; }
 .library-list { list-style: none; padding: 0; margin: 12px 0 0; }
 .library-list li + li { border-top: 1px solid var(--border); }
 .library-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
@@ -162,11 +164,12 @@ dialog p:last-child { margin-bottom: 0; }
   gap: 2px 8px; padding: 8px 4px; text-align: left;
 }
 .library-title { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.library-favorite { color: var(--accent); font-size: .85em; margin-inline-start: .4em; }
 .library-status { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .library-delete, #clear-history { color: var(--danger); }
 .library-list small { color: var(--muted); }
-.share-row { display: flex; gap: 8px; margin-top: 8px; }
-.share-row input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--control); border-radius: 8px; }
+.input-row { display: flex; gap: 8px; margin-top: 8px; }
+.input-row input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--control); border-radius: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 kbd { font-family: var(--mono); font-size: .85em; }
 
