@@ -12,6 +12,7 @@ const settings = { errors: true, unvisited: false, parity: false, blocked: false
 let library = {}, lastKey, record, grid, solver, status, marks;
 let undo = [], redo = [], editBase = null, trials = [], discardedStart = null;
 let keyboardTool = ON, checked = null, hint = null, paused = false, startedAt = null;
+let clockTimeout;
 let job = null, ready = null, prefetchTimer = null, storageWarning = false;
 
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon);
@@ -39,19 +40,26 @@ function elapsed() {
 }
 
 function tick() {
-  $('time').textContent = displayTime(elapsed());
+  const ms = elapsed();
+  $('time').textContent = displayTime(ms);
+  if (startedAt !== null) clockTimeout = setTimeout(tick, Math.ceil(1000 - ms % 1000));
 }
 
 function stopClock() {
   if (startedAt === null) return;
   record.elapsed = elapsed();
   startedAt = null;
+  clearTimeout(clockTimeout);
 }
 
 function clock() {
-  if (!record.started || status.solved || paused || document.hidden) stopClock();
-  else if (startedAt === null) startedAt = performance.now();
-  tick();
+  if (status.solved || paused || document.hidden) {
+    stopClock();
+    tick();
+  } else if (startedAt === null) {
+    startedAt = performance.now();
+    tick();
+  }
 }
 
 function save() {
@@ -60,6 +68,7 @@ function save() {
   record.trials = trials.map(({ base, startEdge }) => ({ base, startEdge }));
   record.discardedStart = discardedStart;
   delete record.trial;
+  delete record.started;
   const snapshot = { ...library, [lastKey]: { ...record, elapsed: elapsed() } };
   try {
     localStorage.setItem(storageKey, JSON.stringify({ library: snapshot, lastKey, settings }));
@@ -80,7 +89,9 @@ function feedback(message, tone = '') {
 function syncControls() {
   $('undo').disabled = paused || !undo.length;
   $('redo').disabled = paused || !redo.length;
-  $('restart').disabled = paused || marks.every((mark) => mark === UNKNOWN);
+  const hasAttemptState = record.assisted || trials.length || discardedStart ||
+    undo.length || redo.length || hint || checked || keyboardTool !== ON || marks.some((mark) => mark !== UNKNOWN);
+  $('restart').disabled = paused || !hasAttemptState;
   $('hint').disabled = paused || status.solved;
   $('hint').lastElementChild.textContent = hint ? 'Apply Hint' : 'Hint';
   $('check').disabled = paused;
@@ -121,7 +132,7 @@ function openPuzzle(puzzle, reflect = true) {
   if (record) save();
   lastKey = `${puzzle.size}/${puzzle.seed}`;
   if (!Object.hasOwn(library, lastKey)) {
-    library[lastKey] = { puzzle, marks: [], elapsed: 0, started: false, favorite: false };
+    library[lastKey] = { puzzle, marks: [], elapsed: 0, favorite: false };
   }
   record = library[lastKey];
   record.updated = Date.now();
@@ -138,11 +149,7 @@ function openPuzzle(puzzle, reflect = true) {
       undo: [], redo: [],
     }));
   discardedStart = record.discardedStart ?? null;
-  paused = false;
-  undo = [];
-  redo = [];
-  editBase = checked = hint = null;
-  board.reset();
+  resetBoardControls();
   if (reflect) {
     const url = new URL(location.href);
     if (url.searchParams.has('seed')) {
@@ -154,7 +161,6 @@ function openPuzzle(puzzle, reflect = true) {
   document.querySelector(`input[name=size][value="${puzzle.size}"]`).checked = true;
   $('board-size').textContent = `${puzzle.size} × ${puzzle.size}`;
   $('seed').textContent = `Puzzle ${puzzle.size}/${puzzle.seed}`;
-  feedback('');
   render();
   if (status.solved && !trials.length) feedback(`Solved in ${displayTime(elapsed())}`, 'success');
   save();
@@ -166,6 +172,31 @@ function clearFeedback() {
   feedback('');
 }
 
+function resetBoardControls() {
+  paused = false;
+  undo = [];
+  redo = [];
+  editBase = null;
+  keyboardTool = ON;
+  $('cursor-info').textContent = '';
+  clearFeedback();
+  board.reset();
+}
+
+function restartPuzzle() {
+  if (paused || board.busy()) return;
+  const returnFocus = document.activeElement === $('restart');
+  stopClock();
+  delete record.assisted;
+  marks = Array(grid.edgeCount).fill(UNKNOWN);
+  trials = [];
+  discardedStart = null;
+  resetBoardControls();
+  render();
+  if (returnFocus) $('board').focus({ preventScroll: true });
+  save();
+}
+
 function edit(edge, value) {
   if (paused || marks[edge] === value) return;
   startMove();
@@ -173,7 +204,6 @@ function edit(edge, value) {
   if (trial && trial.startEdge === null) trial.startEdge = edge;
   clearFeedback();
   marks[edge] = value;
-  record.started = true;
   render();
 }
 
@@ -396,13 +426,7 @@ $('generate').onclick = () => startJob(Number(document.querySelector('input[name
 $('cancel').onclick = () => { endJob(); generationState('Canceled.', false); };
 $('undo').onclick = () => restore(undo, redo);
 $('redo').onclick = () => restore(redo, undo);
-$('restart').onclick = () => {
-  if (board.busy()) return;
-  startMove();
-  marks.fill(UNKNOWN);
-  clearFeedback();
-  commit();
-};
+$('restart').onclick = restartPuzzle;
 $('hint').onclick = showHint;
 $('check').onclick = check;
 $('trial').onclick = $('trial-further').onclick = beginTrial;
@@ -515,6 +539,7 @@ document.addEventListener('keydown', (event) => {
     if (key !== 'l' && key !== 'x') return;
     keyboardTool = key === 'l' ? ON : OFF;
     $('cursor-info').textContent = key === 'l' ? 'Keyboard tool: line' : 'Keyboard tool: cross';
+    syncControls();
   }
 });
 
@@ -525,7 +550,6 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { stopClock(); save(); });
 window.addEventListener('pageshow', clock);
-setInterval(tick, 1000);
 setInterval(() => { if (startedAt !== null) save(); }, 12000);
 
 setTheme();

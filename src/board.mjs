@@ -267,6 +267,10 @@ export function setupBoard(canvas, read, edit, commit, announce) {
   new ResizeObserver(paint).observe(canvas);
   window.addEventListener('beforeprint', () => { printing = true; draw(); });
   window.addEventListener('afterprint', () => { printing = false; paint(); });
-  return { paint, reset() { cursor = -1; gesture = null; paint(); },
+  return { paint, reset() {
+    cursor = read().puzzle?.black.findIndex((value) => !value) ?? -1;
+    gesture = null;
+    paint();
+  },
     busy() { return gesture !== null; } };
 }
