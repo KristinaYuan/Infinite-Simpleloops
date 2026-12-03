@@ -20,6 +20,8 @@
   --paper: #fffcf8;
   --checker: #ede5f8;
   --board-line: #5e458e;
+  --board-path-palette: #654b9a #137673 #9a562e #315c9c #52743b #a24872 #7b691f #596478 #9d4442 #2c653f;
+  --board-path-lightness: 30%;
   --board-error: #a32f48;
   --board-trial: #927591;
   --board-hint: #996018;
@@ -51,6 +53,8 @@
   --paper: #2f2c39;
   --checker: #3e354e;
   --board-line: #cbb8fb;
+  --board-path-palette: #bda5e6 #71c5b7 #dfa477 #8aacec #a2bf77 #d799bc #cfbb68 #adb9c9 #e68d83 #79ac8c;
+  --board-path-lightness: 67%;
   --board-error: #f3a1ad;
   --board-trial: #dfabca;
   --board-hint: #f0c384;
@@ -120,9 +124,10 @@ canvas {
 .feedback[data-tone="error"] { color: var(--danger); border-color: var(--danger); }
 .feedback[data-tone="success"] { color: var(--success); border-color: var(--success); }
 .side { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.side-section { padding: 17px 18px; }
+.side-section { padding: 12px 18px; }
 .side-section + .side-section { border-top: 1px solid var(--border); }
 h2 { font-size: 1.25rem; line-height: 1.35; margin: 0 0 12px; }
+.side-section h2 { margin-bottom: 8px; }
 .sizes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
 .sizes legend { color: var(--muted); font-size: .875rem; padding: 0; margin-bottom: 7px; }
 .sizes label { position: relative; }
@@ -172,6 +177,14 @@ dialog p:last-child { margin-bottom: 0; }
 .input-row input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--control); border-radius: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 kbd { font-family: var(--mono); font-size: .85em; }
+
+@media (min-width: 761px) and (pointer: fine) {
+  .side button { min-height: 36px; padding-block: 5px; }
+  .side .sizes span { min-height: 36px; }
+  .side .open-by-id { margin-top: 4px; }
+  .side .action-row { margin-block: 2px; }
+  .assist label { min-height: 32px; }
+}
 
 @media (max-width: 760px) {
   main, .masthead-inner { width: calc(100% - 40px); }

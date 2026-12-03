@@ -9,7 +9,7 @@ const themeKey = 'simple-loop-theme', storageKey = 'simple-loop-player-v1';
 const seedPattern = /^[a-z0-9-]{1,48}$/;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const historyDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
-const settings = { errors: true, unvisited: false, parity: false, blocked: false, prefetch: true };
+const settings = { colorLines: false, errors: true, unvisited: false, parity: false, blocked: false, prefetch: true };
 let library = {}, lastKey, savedCurrent, record, grid, solver, status, marks;
 let undo = [], redo = [], editBase = null, trials = [], discardedStart = null;
 let keyboardTool = ON, checked = null, hint = null, paused = false, startedAt = null;
@@ -648,7 +648,7 @@ $('open-form').onsubmit = (event) => {
   event.preventDefault();
   const address = addressFromInput($('puzzle-id').value, $('open-size').value);
   if (!address) {
-    openError('Enter a puzzle ID such as 10/folio-0, a seed, or a puzzle link.');
+    openError('Enter a puzzle ID such as 10/simple-loop, a seed, or a puzzle link.');
     $('puzzle-id').focus();
     return;
   }

@@ -42,6 +42,7 @@ export function inspectLoop(grid, black, marks) {
   const { count, cells, a, b, incident, neighbors, edgeCount } = grid;
   const degree = new Uint8Array(count), seen = new Uint8Array(count);
   const invalid = new Set(), closed = new Set();
+  const components = [];
   let active = 0;
   for (const cell of cells) if (!black[cell]) active++;
   for (let edge = 0; edge < edgeCount; edge++) {
@@ -75,11 +76,12 @@ export function inspectLoop(grid, black, marks) {
         }
       }
     }
+    components.push(queue);
     if (!cycle) continue;
     if (queue.length === active && !invalid.size && active >= 4) solved = true;
     else for (const current of queue) closed.add(current);
   }
-  return { solved, invalid, closed, degree };
+  return { solved, invalid, closed, degree, components };
 }
 
 export class Solver {

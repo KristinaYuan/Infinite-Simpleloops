@@ -1,8 +1,43 @@
 import { ON, OFF, UNKNOWN } from './solver.mjs';
 
+function assignPathColors(paths, cellCount, previous) {
+  const colors = new Int16Array(cellCount).fill(-1);
+  const used = new Set();
+  const uncolored = [];
+  const assign = (path, color) => {
+    used.add(color);
+    for (const cell of path) colors[cell] = color;
+  };
+
+  // Preserve existing colors first. If a path splits, its longer part keeps the color.
+  for (const path of [...paths].sort((a, b) => b.length - a.length)) {
+    const overlap = new Map();
+    for (const cell of path) {
+      const color = previous?.[cell] ?? -1;
+      if (color >= 0 && !used.has(color)) overlap.set(color, (overlap.get(color) ?? 0) + 1);
+    }
+    let best = -1, mostShared = 0;
+    for (const [color, shared] of overlap) {
+      if (shared > mostShared) {
+        best = color;
+        mostShared = shared;
+      }
+    }
+    if (best >= 0) assign(path, best);
+    else uncolored.push(path);
+  }
+  let next = 0;
+  for (const path of uncolored) {
+    while (used.has(next)) next++;
+    assign(path, next++);
+  }
+  return colors;
+}
+
 export function setupBoard(canvas, read, edit, commit, announce) {
   const ctx = canvas.getContext('2d');
   let gesture = null, cursor = -1, frame = 0, printing = false;
+  let pathColors = null;
   const label = (cell, size) => `Row ${Math.floor(cell / size) + 1}, column ${cell % size + 1}`;
 
   function draw() {
@@ -33,6 +68,10 @@ export function setupBoard(canvas, read, edit, commit, announce) {
     }
     ctx.stroke();
     if (printing) return;
+
+    pathColors = settings.colorLines ? assignPathColors(status.components, count, pathColors) : null;
+    const palette = pathColors ? ink('--board-path-palette').split(/\s+/) : [];
+    const lightness = ink('--board-path-lightness');
     if (cursor >= 0 && cursor < count && canvas.matches(':focus-visible')) {
       ctx.strokeStyle = ink('--board-line');
       ctx.lineWidth = Math.max(1.5 * devicePixelRatio, unit * .055);
@@ -71,8 +110,13 @@ export function setupBoard(canvas, read, edit, commit, announce) {
       const error = checked?.has(edge) || showErrors && (status.invalid.has(edge) || value === ON &&
         status.closed.has(from) && status.closed.has(to));
       const trialMark = trials.some(({ base }) => base[edge] !== value);
-      ctx.strokeStyle = ink(error ? '--board-error' : trialMark ? '--board-trial' :
-        value === ON ? '--board-line' : blocked ? '--board-neutral' : '--board-mark');
+      if (!error && value === ON && pathColors) {
+        const index = pathColors[from];
+        ctx.strokeStyle = palette[index] ?? `hsl(${(index * 137.508) % 360} 45% ${lightness})`;
+      } else {
+        ctx.strokeStyle = ink(error ? '--board-error' : trialMark ? '--board-trial' :
+          value === ON ? '--board-line' : blocked ? '--board-neutral' : '--board-mark');
+      }
       ctx.lineWidth = value === ON ? unit * .115 : Math.max(devicePixelRatio, unit * .046);
       if (value === ON) {
         ctx.setLineDash(error || trialMark ? [unit * .15, unit * .11] : []);
@@ -270,6 +314,7 @@ export function setupBoard(canvas, read, edit, commit, announce) {
   return { paint, reset() {
     cursor = read().puzzle?.black.findIndex((value) => !value) ?? -1;
     gesture = null;
+    pathColors = null;
     paint();
   },
     busy() { return gesture !== null; } };

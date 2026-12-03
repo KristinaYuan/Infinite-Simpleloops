@@ -61,6 +61,20 @@ test('exhausting a search budget never certifies uniqueness', () => {
   assert.equal(new Solver(grid).verify(black, { maxNodes: 1 }).status, 'unknown');
 });
 
+test('drawn components join and split according to the connecting mark', () => {
+  const grid = makeGrid(4);
+  const black = grid.cells.map(() => 0);
+  const marks = Array(grid.edgeCount).fill(UNKNOWN);
+  marks[grid.incident[0]] = marks[grid.incident[8]] = ON;
+  const bridge = grid.incident[4];
+  marks[bridge] = OFF;
+  assert.deepEqual(inspectLoop(grid, black, marks).components, [[0, 1], [2, 3]]);
+  marks[bridge] = ON;
+  assert.deepEqual(inspectLoop(grid, black, marks).components, [[0, 1, 2, 3]]);
+  marks[bridge] = UNKNOWN;
+  assert.deepEqual(inspectLoop(grid, black, marks).components, [[0, 1], [2, 3]]);
+});
+
 test('the opening puzzle is reproducible and has one solution', () => {
   const { size, seed, black, solution } = firstPuzzle;
   const grid = makeGrid(size);
